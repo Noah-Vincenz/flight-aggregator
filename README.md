@@ -1,12 +1,6 @@
 ## Submission Instructions
 
-Once you have completed the assignment, please submit your solution via email to:
-
-**interview-kotlin@deblock.com**
-
-Your solution must be attached as a ZIP file following this naming pattern: `{first_name}_{last_name}.zip`
-
-For example: `john_doe.zip`
+Once you have completed the assignment, please add `kamil-deblock` as collaborator to the repository
 
 ---
 
