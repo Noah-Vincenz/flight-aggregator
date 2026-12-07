@@ -1,0 +1,30 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/crazy-air/flights"
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": [
+      {
+        "airline": "British Airways",
+        "price": 210.5,
+        "cabinclass": "E",
+        "departureAirportCode": "LHR",
+        "destinationAirportCode": "AMS",
+        "departureDate": "2030-01-10T09:00:00",
+        "arrivalDate": "2030-01-10T11:15:00"
+      },
+      {
+        "airline": "KLM",
+        "price": 99.999,
+        "cabinclass": "B",
+        "departureAirportCode": "LHR",
+        "destinationAirportCode": "AMS",
+        "departureDate": "2030-01-10T06:00:00",
+        "arrivalDate": "2030-01-10T08:20:00"
+      }
+    ]
+  }
+}
