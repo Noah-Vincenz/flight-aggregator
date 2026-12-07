@@ -1,122 +1,239 @@
-## Submission Instructions
+# Flight Aggregator
 
-Once you have completed the assignment, please add `kamil-deblock` as collaborator to the repository
+A Spring Boot service that searches several flight suppliers at once and returns one list of flights, cheapest first. It currently aggregates **CrazyAir** and **ToughJet**, and is built so that adding a supplier means adding one adapter.
 
----
+Kotlin 2.0, Spring Boot 3.1, JDK 21.
 
-**Deblock - Problem to be solved**
+## Running
 
-**Background:**
+```bash
+./gradlew test       # unit, slice and WireMock integration tests
+```
 
-DeblockFlights is a flights search solution which aggregates flight results initially from 2 different suppliers (CrazyAir and ToughJet). A future iteration (not part of the test) may add more suppliers.
+To run the service locally against stub suppliers, use two terminals:
 
+```bash
+./gradlew wiremock   # stub CrazyAir and ToughJet APIs on http://localhost:8089
+./gradlew bootRun    # the API on http://localhost:8080
+```
 
-**What is required:**
+Then send the example request under [API](#api). The stubs live in `local/wiremock/mappings` and return the same flights for any search.
 
-Hexagonal architecture is preferred, but not mandatory: https://www.baeldung.com/hexagonal-architecture-ddd-spring
-Kotlin is what we use.
+Configuration lives in `src/main/resources/application.properties`. The defaults point at the stubs:
 
-Use this GitHub repository as a base to implement the Deblock Flights service that should produce an aggregated result from both CrazyAir and ToughJet.
-The result should be a JSON response which contains a list of flights ordered by fare which has the following attributes:
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `suppliers.crazy-air.url` | `http://localhost:8089/crazy-air` | CrazyAir base URL |
+| `suppliers.tough-jet.url` | `http://localhost:8089/tough-jet` | ToughJet base URL |
+| `suppliers.timeout` | `3s` | connect and read timeout for every supplier call |
 
-**Deblock Flights API**
+Override any of them on the command line (`./gradlew bootRun --args='--suppliers.crazy-air.url=https://...'`) or with environment variables such as `SUPPLIERS_CRAZYAIR_URL`. To see how the service handles failing suppliers:
 
-**Request**
+| Scenario | `bootRun --args` | Result |
+| --- | --- | --- |
+| ToughJet down | `--suppliers.tough-jet.url=http://localhost:9999` | `200` with CrazyAir's flights only |
+| ToughJet slow | `--suppliers.tough-jet.url=http://localhost:8089/slow --suppliers.timeout=1s` | `200` with CrazyAir's flights after about 1s |
+| Every supplier down | both URLs set to `http://localhost:9999` | `503` |
 
-| Name | Description |
-| ------ | ------ |
-| origin | 3 letter IATA code(eg. LHR, AMS) |
-| destination | 3 letter IATA code(eg. LHR, AMS) |
-| departureDate | ISO_LOCAL_DATE format |
-| returnDate | ISO_LOCAL_DATE format |
-| numberOfPassengers | Maximum 4 passengers |
+## API
 
-**Response**
+### `GET /flights`
 
-| Name | Description |
-| ------ | ------ |
-| airline | Name of Airline |
-| supplier | Eg: CrazyAir or ToughJet |
-| fare | Total price rounded to 2 decimals |
-| departureAirportCode | 3 letter IATA code(eg. LHR, AMS) |
-| destinationAirportCode | 3 letter IATA code(eg. LHR, AMS) |
-| departureDate | ISO_DATE_TIME format |
-| arrivalDate | ISO_DATE_TIME format |
+| Parameter | Format | Rules |
+| --- | --- | --- |
+| `origin` | 3 letter IATA code, e.g. `LHR` | required, upper case |
+| `destination` | 3 letter IATA code, e.g. `AMS` | required, upper case |
+| `departureDate` | `ISO_LOCAL_DATE`, e.g. `2030-01-10` | required |
+| `returnDate` | `ISO_LOCAL_DATE` | required, not before `departureDate` |
+| `numberOfPassengers` | integer | required, 1 to 4 |
 
-The service should connect to the both the suppliers using HTTP.
+```bash
+curl 'localhost:8080/flights?origin=LHR&destination=AMS&departureDate=2030-01-10&returnDate=2030-01-17&numberOfPassengers=2'
+```
 
-**CrazyAir API**
+```json
+[
+  {
+    "airline": "KLM",
+    "supplier": "CrazyAir",
+    "fare": 100.00,
+    "departureAirportCode": "LHR",
+    "destinationAirportCode": "AMS",
+    "departureDate": "2030-01-10T06:00:00",
+    "arrivalDate": "2030-01-10T08:20:00"
+  },
+  {
+    "airline": "easyJet",
+    "supplier": "ToughJet",
+    "fare": 145.50,
+    "departureAirportCode": "LHR",
+    "destinationAirportCode": "AMS",
+    "departureDate": "2030-01-10T12:00:00",
+    "arrivalDate": "2030-01-10T14:10:00"
+  },
+  {
+    "airline": "British Airways",
+    "supplier": "CrazyAir",
+    "fare": 210.50,
+    "departureAirportCode": "LHR",
+    "destinationAirportCode": "AMS",
+    "departureDate": "2030-01-10T09:00:00",
+    "arrivalDate": "2030-01-10T11:15:00"
+  }
+]
+```
 
-**Request**
+Flights are ordered by `fare`, the total price rounded to 2 decimals. Dates use `ISO_DATE_TIME`.
 
-| Name | Description |
-| ------ | ------ |
-| origin | 3 letter IATA code(eg. LHR, AMS) |
-| destination | 3 letter IATA code(eg. LHR, AMS) |
-| departureDate | ISO_LOCAL_DATE format |
-| returnDate | ISO_LOCAL_DATE format |
-| passengerCount | Number of passengers |
+### Errors
 
-**Response**
+Search errors are returned as [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) problem details (`application/problem+json`).
 
+| Status | When |
+| --- | --- |
+| `400` | a parameter is missing or invalid; `errors` maps each rejected parameter to its problem, and the date-order check is reported as `returnOnOrAfterDeparture` |
+| `503` | every supplier failed or timed out |
 
-| Name | Description |
-| ------ | ------ |
-| airline | Name of the airline |
-| price | Total price |
-| cabinclass | E for Economy and B for Business |
-| departureAirportCode | Eg: LHR |
-| destinationAirportCode | Eg: LHR |
-| departureDate | ISO_LOCAL_DATE_TIME format |
-| arrivalDate | ISO_LOCAL_DATE_TIME format |
+```json
+{
+  "type": "about:blank",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Invalid flight search request",
+  "instance": "/flights",
+  "errors": {
+    "origin": "must be a 3 letter IATA code",
+    "numberOfPassengers": "must be less than or equal to 4"
+  }
+}
+```
 
-**ToughJet API**
+If only some suppliers fail, the search still returns `200` with the flights from the others, and the failures are logged.
 
-**Request**
+## Architecture
 
-| Name | Description |
-| ------ | ------ |
-| from | 3 letter IATA code(eg. LHR, AMS) |
-| to | 3 letter IATA code(eg. LHR, AMS) |
-| outboundDate |ISO_LOCAL_DATE format |
-| inboundDate | ISO_LOCAL_DATE format |
-| numberOfAdults | Number of passengers |
+The code follows a hexagonal (ports and adapters) layout under `org.deblock.exercise`:
 
-**Response**
+```mermaid
+flowchart TB
+    client(["API client"])
 
-| Name | Description |
-| ------ | ------ |
-| carrier | Name of the Airline |
-| basePrice | Price without tax(doesn't include discount) |
-| tax | Tax which needs to be charged along with the price |
-| discount | Discount which needs to be applied on the price(in percentage) |
-| departureAirportName | 3 letter IATA code(eg. LHR, AMS) |
-| arrivalAirportName | 3 letter IATA code(eg. LHR, AMS) |
-| outboundDateTime | ISO_INSTANT format |
-| inboundDateTime | ISO_INSTANT format |
+    subgraph web["adapter.web · inbound adapter"]
+        direction LR
+        controller["FlightSearchController<br/>GET /flights"]
+        request["FlightSearchRequest<br/>validation"]
+        response["FlightResponse<br/>fare to 2 dp"]
+        advice["ApiExceptionHandler<br/>problem details"]
+        controller ~~~ request ~~~ response ~~~ advice
+    end
 
-**What you need to provide:**
+    subgraph app["application · core"]
+        direction LR
+        service["FlightSearchService<br/>parallel fan-out on virtual threads,<br/>sort by fare, skip failed suppliers"]
+    end
 
-- A solution that meets the above requirements.
-- Write clean, maintainable code following established design principles (e.g., SOLID) and coding standards.
-- Ensure the code is extensible to multiple suppliers.
-- There is no need to complete the 100% of the exercise, as long as you show that you are in the right path, you solution is scalable, the testing is good and that you understand OO principles we will be happy.
+    config["config.SupplierConfig<br/>virtual-thread executor"]
 
-- Use the Streams
-- Good use of Spring
-- Use of ControllerAdvice (or equivalent) for error handling
+    subgraph domain["domain · core, no Spring"]
+        direction LR
+        model["FlightSearch, Flight<br/>SuppliersUnavailableException"]
+        port{{"port.FlightSupplier<br/>outbound port"}}
+        model ~~~ port
+    end
 
-- Implement good unit testing, there is no need for 100% coverage, we want to check your unit testing practices
-- At least one Spring integration tests, the full happy path. Mock suppliers responses using wiremock, or just mock the method when the supplier retrieves data.
+    subgraph supplier["adapter.supplier · outbound adapters"]
+        direction LR
+        crazy["crazyair<br/>CrazyAirClient + CrazyAirFlight"]
+        factory["SupplierRestTemplateFactory<br/>base URL + shared timeout"]
+        tough["toughjet<br/>ToughJetClient + ToughJetFlight"]
+        crazy --- factory --- tough
+    end
 
-**Bonus:**
-- Please show an appreciation for Parallelism
-- Ensure there is request validation
-- Good use of interfaces. e.g. Supplier hidden behind an interface so adding a new supplier should be relatively easy
-  
-**Don't do:**
-- Do NOT over-engineer your solution; keep it simple!
+    subgraph external["supplier APIs"]
+        direction LR
+        crazyApi(["CrazyAir API"])
+        toughApi(["ToughJet API"])
+        crazyApi ~~~ toughApi
+    end
 
-**Note**
+    client -- "HTTP" --> web
+    web -- "calls" --> app
+    config -. "executor" .-> app
+    app -- "uses" --> domain
+    domain -. "FlightSupplier implemented by" .-> supplier
+    supplier -- "HTTP" --> external
 
-Please clone this project then create your own repository from it. Do not fork/branch this project when creating your solution as it will be visible to other applicants.
+    classDef coreNode fill:#e8f1ff,stroke:#3b6fd8
+    classDef adapterNode fill:#fff4e0,stroke:#d08a1e
+    classDef externalNode fill:#f2f2f2,stroke:#888
+    classDef coreLayer fill:#f3f8ff,stroke:#3b6fd8
+    classDef adapterLayer fill:#fffaf0,stroke:#d08a1e
+    classDef externalLayer fill:#fafafa,stroke:#888
+    class service,model,port coreNode
+    class controller,request,response,advice,crazy,tough,factory adapterNode
+    class client,crazyApi,toughApi externalNode
+    class app,domain coreLayer
+    class web,supplier adapterLayer
+    class external externalLayer
+```
+
+- **`domain`** holds the model (`FlightSearch`, `Flight`) and the `FlightSupplier` port. It has no Spring or adapter imports.
+- **`application`** holds `FlightSearchService`, which calls every `FlightSupplier` bean in parallel, one virtual thread each, then merges the results and sorts them by fare.
+- **`adapter.web`** turns HTTP requests into a `FlightSearch`, validates them, and maps errors to problem details.
+- **`adapter.supplier`** has one package per supplier. Each translates the search into that supplier's request format and its response back into `Flight`.
+- **`config`** provides the virtual-thread executor the service runs supplier calls on.
+
+### Adding a supplier
+
+1. Create a package under `adapter.supplier` with a `@Component` that implements `FlightSupplier`.
+2. Build its `RestTemplate` with `SupplierRestTemplateFactory`, so it gets the shared timeout.
+3. Map the supplier's response to `Flight`, and add its URL to `application.properties`.
+
+Spring injects every `FlightSupplier` into `FlightSearchService`, so nothing else changes.
+
+## Suppliers
+
+Both suppliers are called with `GET {baseUrl}/flights` and return a JSON array.
+
+| | CrazyAir | ToughJet |
+| --- | --- | --- |
+| Query parameters | `origin`, `destination`, `departureDate`, `returnDate`, `passengerCount` | `from`, `to`, `outboundDate`, `inboundDate`, `numberOfAdults` |
+| Fare | `price` | `basePrice * (1 - discount / 100) + tax` |
+| Airline and airports | `airline`, `departureAirportCode`, `destinationAirportCode` | `carrier`, `departureAirportName`, `arrivalAirportName` (IATA codes despite the names) |
+| Times | local date-times, passed through | instants, converted to UTC |
+
+Assumptions, where the supplier APIs leave room for interpretation:
+
+- Prices are the total for the whole party. CrazyAir documents `price` as the total price, and ToughJet is assumed to match.
+- ToughJet's discount applies to the base price only; tax is added on top without discount.
+- CrazyAir's times are presumably airport-local. Aligning them with ToughJet's UTC times would need airport time-zone data.
+- CrazyAir's `cabinclass` has no field in `Flight`, so it is ignored.
+
+## Testing
+
+- **`FlightSearchServiceTest`**: merging and ordering, partial and total supplier failure, and that suppliers are called in parallel.
+- **`CrazyAirClientTest`, `ToughJetClientTest`**: request parameters, response mapping and fare calculation, against Spring's `MockRestServiceServer`.
+- **`FlightSearchControllerTest`**: every validation rule, the error format and the `503` path, with `@WebMvcTest`.
+- **`FlightSearchIntegrationTest`**: the full application against WireMock, covering the happy path and a supplier that times out.
+
+## Known limitations
+
+### Supplier timeouts limit each read, not the whole call
+
+Each supplier client sets two timeouts from `suppliers.timeout` (3s by default) in `SupplierRestTemplateFactory`:
+
+- Connect timeout: the longest we wait to open the connection.
+- Read timeout: the longest we wait between two pieces of data. It is not a limit on the whole response.
+
+So the clock restarts every time some data arrives:
+
+```
+Supplier is dead or hangs:         [connect]......3s, no data → timeout ✅
+Supplier sends 1 byte every 2s:    [connect] b..b..b..b..b..b..  → never times out ❌
+```
+
+The second supplier never goes 3s without sending something, so the read timeout never fires. The full response could take minutes, and because `FlightSearchService` waits for every supplier, the whole search waits with it. A hard deadline per supplier (`CompletableFuture.completeOnTimeout`) would bound the total time.
+
+### Partial results are not flagged
+
+A partial result looks the same as a complete one to the client. Failed suppliers are only visible in the logs.
